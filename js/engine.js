@@ -422,7 +422,8 @@ function adjust(s, ev) {
     s.bases = next;
   }
   for (const t of [0, 1]) {
-    const d = (ev.runs || [])[t] || 0;
+    // rh = runs of the batting team in this half: a total, so plays filled in before the correction are not counted twice
+    const d = t === batTeam(s) && typeof ev.rh === 'number' ? ev.rh - s.runsHalf : (ev.runs || [])[t] || 0;
     if (d) { s.score[t] += d; s.line[t][s.inning - 1].r += d; if (t === batTeam(s)) s.runsHalf += d; }
   }
 }
@@ -456,7 +457,7 @@ export function reduce(game, upTo = game.events.length) {
   const s = start(game);
   for (let i = 0; i < Math.min(upTo, game.events.length); i++) {
     const ev = game.events[i];
-    const before = { inning: s.inning, half: s.half, outs: s.outs, score: [...s.score], pid: batter(s), balls: s.balls, strikes: s.strikes, slot: s.idx[s.half] };
+    const before = { inning: s.inning, half: s.half, outs: s.outs, score: [...s.score], pid: batter(s), on: s.bases.map((r) => r && r.pid), balls: s.balls, strikes: s.strikes, slot: s.idx[s.half] };
     apply(s, ev);
     s.log.push({ ev, before, after: { outs: s.outs, score: [...s.score] } });
   }

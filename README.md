@@ -16,6 +16,8 @@ A scoring app for parents who score youth baseball games. It runs in the browser
 - Expert mode (switch in the game bar) adds pitch types, shortcuts for every result, runner plays, and type, contact and landing spot of batted balls. These are optional fields on the same events (`bb`, `q`, `spot`), so you can switch at any time during a game. `spot` is measured in base lengths from home plate.
 - `fonts/` holds Barlow (SIL Open Font License, see `fonts/OFL.txt`), so nothing is loaded from the internet.
 - On phones the game screen is a separate, simpler layout (`phone()` in `js/app.js`, `.ph` in `style.css`). Expert mode is for tablets.
+- A correction (`adj`) sets outs, bases and the runs of the half inning (`rh`). Batters missed before it are stored in front of it, so filling them in later does not count anything twice.
+- Every team has a pitcher on record; if nobody is chosen, the app adds "Pitcher 1".
 - `js/backup.js` builds, checks and merges backup files.
 - `js/sheet.js` draws the scoresheet, `js/stats.js` the statistics, `js/app.js` the screens.
 - After any change raise the number in `sw.js`, otherwise tablets keep the old version.

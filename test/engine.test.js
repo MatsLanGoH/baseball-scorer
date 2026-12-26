@@ -144,3 +144,9 @@ test('season adds games and splits coach pitching', () => {
   const g = game(rules('cp')); play(g, '1B'); const h = game(); play(h, 'K');
   assert.equal(collect([g, h], 'a').bat.a1.PA, 2); assert.equal(collect([g, h], 'a', 'C').bat.a1.AVG, 1); assert.equal(collect([g, h], 'a', 'P').bat.a1.AVG, 0);
 });
+test('filling in batters missed before a correction does not change its outs, runners and runs', () => {
+  const g = game(); const miss = () => ({ t: 'play', k: '?', f: [], bat: null, moves: [], open: { text: 'x' } }); play(g, '1B'); for (let i = 0; i < 3; i++) add(g, miss());
+  let s = add(g, { t: 'adj', outs: 2, bases: [null, '', 'a4', ''], runs: [1, 0], rh: 1 }); const now = (q) => [q.outs, q.score, q.runsHalf, q.bases[2]?.pid, q.bases[1], q.halfOver, q.batter]; const want = now(s); assert.deepEqual(want, [2, [1, 0], 1, 'a4', null, null, 'a5']);
+  const e = g.events.filter((x) => x.k === '?'); Object.assign(e[0], { k: 'K', bat: 0 }); s = reduce(g); assert.deepEqual(now(s), want); assert.equal(s.problems.length, 0);
+  Object.assign(e[1], { k: '3B', bat: 3, moves: [{ from: 1, to: 4, how: 'X' }] }); s = reduce(g); assert.deepEqual(now(s), want); assert.equal(s.problems.length, 0); play(g, 'K'); assert.equal(reduce(g).halfOver, '3 outs');
+});
