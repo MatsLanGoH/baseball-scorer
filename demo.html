@@ -1,0 +1,12 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Scorer Demo</title><p>Loading demo games …</p>
+<script type="module">
+// Adds or resets the demo games. Real games and teams with players stay untouched.
+const get = (k, d) => JSON.parse(localStorage.getItem('scorer.' + k)) ?? d; const set = (k, v) => localStorage.setItem('scorer.' + k, JSON.stringify(v));
+const d = await (await fetch('demo.json', { cache: 'no-store' })).json(); const names = new Set(d.teams.map((t) => t.name));
+const used = new Set(get('index', []).flatMap((id) => get('g.' + id, { teams: [] }).teams.map((t) => t.teamId)));
+set('teams', [...d.teams, ...get('teams', []).filter((t) => !t.id.startsWith('demo-') && (t.roster.length || used.has(t.id) || !names.has(t.name)))]);
+for (const g of d.games) set('g.' + g.id, g); set('index', [...get('index', []).filter((i) => !i.startsWith('demo-')), ...d.games.map((g) => g.id)]);
+// load the newest version of the app, not the copy kept for offline use
+for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister(); for (const k of await caches.keys()) if (k.startsWith('scorer-')) await caches.delete(k);
+location.replace('./' + location.hash);
+</script></html>
