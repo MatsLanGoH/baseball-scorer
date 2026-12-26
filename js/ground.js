@@ -6,29 +6,32 @@ export const FIELDS = {
   U10: { ft: 60, base: 18.29, pitch: 13.11, back: 7.65, side: 7.65, lf: 54, cf: 69, hr: 54, circle: 2.5, half: true, double: true, box: [0.91, 1.83], coach: [1.22, 2.44], coachOff: 1.83 },
   U12: { ft: 60, base: 18.29, pitch: 14.02, back: 7.65, side: 7.65, lf: 61, cf: 76, hr: 61, double: true, box: [0.91, 1.83], coach: [1.22, 2.44], coachOff: 1.83 },
   U14: { ft: 80, base: 24.38, pitch: 16.46, back: 9.14, side: 9.14, lf: 84, cf: 96, hr: 70, min: 70, box: [1.22, 1.83], coach: [3.05, 6.1] },
+  Adult: { ft: 90, base: 27.43, pitch: 18.44, back: 18, side: 18, lf: 98, cf: 122, box: [1.22, 1.83], coach: [3.05, 6.1], src: 'SBO D 2.1', small: { back: [10, 8, 7], side: [10, 8, 7], lf: [85, 76, 61] } },
 };
+export const fieldFor = (age) => (FIELDS[age] ? age : ['U16', 'U18'].includes(age) ? 'Adult' : 'U10');
 const R2 = Math.SQRT2;
 export const m = (v, d = 2) => `${num(v, d)} m`;
 
 export function steps(cat) {
-  const f = FIELDS[cat], diag = f.ft * 0.3048 * R2, off = f.pitch - diag / 2; const S = 'SBO F 2.11', W = 'WBSC 2.1–2.6', L = 'Little League';
+  const f = FIELDS[cat], diag = f.ft * 0.3048 * R2, off = f.pitch - diag / 2; const S = f.src || 'SBO F 2.11', W = 'WBSC 2.1–2.6', L = 'Little League'; const D = f.src ? W : S;
+  const small = (k) => f.small && T('Smaller grounds, at least: category A {a} m, B {b} m, C {c} m.', { a: f.small[k][0], b: f.small[k][1], c: f.small[k][2] });
   return [
     { k: 'all', view: 'in', title: 'Overview', text: 'The main distances. Tap a step to see how to measure it.' },
-    { k: 'back', view: 'home', v: m(f.back), title: 'Home plate', text: 'Place home plate with the point facing the backstop. Leave this distance to the backstop, at least 7 m.', src: S },
+    { k: 'back', view: 'home', v: m(f.back), title: 'Home plate', text: 'Place home plate with the point facing the backstop. Leave this distance to the backstop, at least 7 m.', extra: small('back'), src: S },
     { k: 'diag', view: 'in', v: m(diag), title: '2nd base', text: 'Measure from the back point of home plate straight towards centre field. The middle of 2nd base goes here.', src: 'calc' },
-    { k: 'base', view: 'in', v: m(f.base), title: '1st and 3rd base', text: 'Hold one tape at home and one at 2nd base. Where both show this distance is the outer back corner of the base. The base lies inside the foul line.', src: S },
+    { k: 'base', view: 'in', v: m(f.base), title: '1st and 3rd base', text: 'Hold one tape at home and one at 2nd base. Where both show this distance is the outer back corner of the base. The base lies inside the foul line.', src: D },
     { k: 'cross', view: 'in', v: m(diag), title: 'Check: 1st to 3rd', text: 'This should match the distance from home to 2nd base. If it doesn’t, the diamond isn’t square.', src: 'calc' },
-    { k: 'pitch', view: 'in', v: m(f.pitch), title: "Pitcher's plate", text: 'From the back point of home plate to the front edge of the pitcher’s plate, on the line to 2nd base.', extra: T(off > 0 ? 'Quick check: {d} behind the line from 1st to 3rd base.' : 'Quick check: {d} in front of the line from 1st to 3rd base.', { d: m(Math.abs(off)) }), src: S },
+    { k: 'pitch', view: 'in', v: m(f.pitch), title: "Pitcher's plate", text: 'From the back point of home plate to the front edge of the pitcher’s plate, on the line to 2nd base.', extra: T(off > 0 ? 'Quick check: {d} behind the line from 1st to 3rd base.' : 'Quick check: {d} in front of the line from 1st to 3rd base.', { d: m(Math.abs(off)) }), src: D },
     f.circle && { k: 'circle', view: 'in', v: m(f.circle, 1), title: "Pitcher's circle", text: 'Radius from the centre of the pitcher’s plate. When the ball is in this circle, runners must stop.', src: S },
     f.half && { k: 'half', view: 'in', v: m(f.ft * 0.1524), title: 'Halfway marks', text: 'Draw a short line across, halfway between all bases. It decides whether a runner may go on or must go back.', src: S },
     { k: 'boxes', view: 'box', v: `${num(f.box[0])} × ${num(f.box[1])} m`, title: "Batter's boxes", text: 'One on each side of home plate, 15 cm away from it, centred on the middle of the plate.', src: W },
     { k: 'lane', view: 'in', v: m(f.ft * 0.1524), title: 'Running lane to 1st', text: 'The second half of the way to 1st base. Draw a line 0.91 m outside the foul line.', src: W },
     f.double && { k: 'double', view: 'in', v: T('2 bases'), title: 'Double base at 1st', text: 'The white half lies in fair territory, the coloured half in foul territory. The runner uses the coloured one.', src: S },
     { k: 'coach', view: 'in', v: `${num(f.coach[0])} × ${num(f.coach[1])} m`, title: "Coach's boxes", text: f.coachOff ? 'Beside 1st and 3rd base in foul territory, 1.83 m from the foul line.' : 'Beside 1st and 3rd base in foul territory.', src: f.coachOff ? 'WBSC / Little League' : W },
-    { k: 'side', view: 'full', v: m(f.side), title: 'Side fences', text: 'Free space from 1st and 3rd base to the fence or ropes, at least 7 m.', src: S },
-    { k: 'lf', view: 'full', v: m(f.lf, 0), title: 'Fence left and right', text: 'From home plate along both foul lines.', extra: T('At least {d} everywhere in the outfield.', { d: m(f.min || f.lf, 0) }), src: S },
+    { k: 'side', view: 'full', v: m(f.side), title: 'Side fences', text: 'Free space from 1st and 3rd base to the fence or ropes, at least 7 m.', extra: small('side'), src: S },
+    { k: 'lf', view: 'full', v: m(f.lf, 0), title: 'Fence left and right', text: 'From home plate along both foul lines.', extra: small('lf') || T('At least {d} everywhere in the outfield.', { d: m(f.min || f.lf, 0) }), src: S },
     { k: 'cf', view: 'full', v: m(f.cf, 0), title: 'Fence in centre', text: 'From home plate over 2nd base to the fence.', src: S },
-    { k: 'hr', view: 'full', v: m(f.hr, 0), title: 'Home run line', text: 'Must be clearly marked, for example with cones or a rope, if the fence is farther away.', src: S },
+    f.hr && { k: 'hr', view: 'full', v: m(f.hr, 0), title: 'Home run line', text: 'Must be clearly marked, for example with cones or a rope, if the fence is farther away.', src: S },
   ].filter(Boolean);
 }
 

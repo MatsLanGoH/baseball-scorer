@@ -11,6 +11,7 @@ A scoring app for parents who score youth baseball games. It runs in the browser
 
 - `js/engine.js` replays a list of events, so any play can be corrected, added or removed later.
 - `js/rules.js` holds the presets and the SBO wording (version 2025.11). Each game keeps its own copy of the rules.
+- `js/lineup.js` changes lineups, with or without a DH. With a DH the pitcher stands only in `def['1']`, not in the batting order, and the DH in `def.DH`. The rules that end the DH during a game are in `settle()`.
 - `js/ground.js` holds the field distances with their sources and draws them to scale.
 - `js/i18n.js` holds the German texts, looked up by the English text.
 - Expert mode (switch in the game bar) adds pitch types, shortcuts for every result, runner plays, and type, contact and landing spot of batted balls. These are optional fields on the same events (`bb`, `q`, `spot`), so you can switch at any time during a game. `spot` is measured in base lengths from home plate.
@@ -25,5 +26,6 @@ A scoring app for parents who score youth baseball games. It runs in the browser
 ## Known limits
 
 - The scoresheet follows the German DBV layout, not an official Austrian form.
-- Earned runs are an approximation and can be changed per run. The re-entry rule is not checked.
+- Earned runs are an approximation and can be changed per run. The youth re-entry rule is not checked; in adult games the app warns when somebody comes back.
+- With a DH, a pitcher who bats for a fielder cannot be entered in one step.
 - Contact rate needs called and swinging strikes, so it only appears for games scored in expert mode.

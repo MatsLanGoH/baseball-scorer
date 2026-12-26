@@ -15,7 +15,7 @@ function newLine() { return { r: 0, h: 0, e: 0, lob: 0, played: false }; }
 function start(game) {
   const s = {
     rules: game.rules, inning: 1, half: 0, outs: 0, bases: [null, null, null, null],
-    balls: 0, strikes: 0, pn: 0, order: [[], []], def: [{}, {}], idx: [0, 0], score: [0, 0],
+    balls: 0, strikes: 0, pn: 0, order: [[], []], def: [{}, {}], dh: [false, false], idx: [0, 0], score: [0, 0],
     line: [[newLine()], [newLine()]], pas: [], rows: [[], []], col: [1, 1], cols: [[], []],
     pitcherRows: [[], []], bat: {}, pit: {}, fld: {}, cat: {}, teamDP: [0, 0],
     walks: 0, hbp: 0, runsHalf: 0, stranded: 0, paInHalf: 0, errOuts: 0, errFrom: {}, coachForce: null,
@@ -24,7 +24,7 @@ function start(game) {
   };
   for (const t of [0, 1]) {
     s.order[t] = [...game.teams[t].order];
-    s.def[t] = { ...game.teams[t].def };
+    s.def[t] = { ...game.teams[t].def }; if (s.def[t].DH) s.dh[t] = true;
     s.rows[t] = s.order[t].map((pid) => [{ pid, stints: [{ pos: posOf(s, t, pid), at: '1T1' }] }]);
   }
   s.cols[0].push({ inning: 1, first: true });
@@ -132,6 +132,7 @@ function out(s, ev, pa, atBase, text, chain) {
 function playedOut(s, n) {
   const t = fldTeam(s); const coach = isCoach(s);
   for (const pos in s.def[t]) {
+    if (pos === 'DH') continue; // bats, but does not play in the field
     const f = stat(s.fld, s.def[t][pos]);
     f.outs ||= {};
     inc(f.outs, pos === '1' && coach ? '1C' : pos, n);
@@ -343,9 +344,10 @@ function checkEnds(s, ev) {
 export function gameOver(s) {
   const r = s.rules; const [a, h] = s.score; const n = s.inning;
   const topDone = s.half === 0 && s.halfOver; const botDone = s.half === 1 && s.halfOver;
-  if (r.mercyDiff > 0 && n >= r.mercyAfter) {
-    if (h - a >= r.mercyDiff && (topDone || s.half === 1)) return `Mercy rule (${h - a} runs)`;
-    if (a - h >= r.mercyDiff && botDone) return `Mercy rule (${a - h} runs)`;
+  for (const [lead, from] of [[r.mercyDiff, r.mercyAfter], [r.mercy2Diff, r.mercy2After]]) {
+    if (!(lead > 0) || n < from) continue;
+    if (h - a >= lead && (topDone || s.half === 1)) return `Mercy rule (${h - a} runs)`;
+    if (a - h >= lead && botDone) return `Mercy rule (${a - h} runs)`;
   }
   if (n >= r.innings) {
     if (h > a && (topDone || s.half === 1)) return 'Home team leads in the last inning';
@@ -389,7 +391,7 @@ function lineup(s, ev) {
     }
   });
   if (ev.order.length < s.order[t].length) s.idx[t] %= s.order[t].length;
-  s.order[t] = [...ev.order]; s.def[t] = { ...ev.def };
+  s.order[t] = [...ev.order]; s.def[t] = { ...ev.def }; if (s.def[t].DH) s.dh[t] = true;
   s.order[t].forEach((pid, i) => {
     const row = s.rows[t][i].at(-1); const pos = posOf(s, t, pid); const last = row.stints.at(-1);
     if (!last || last.pos !== pos) {

@@ -65,7 +65,10 @@ export function sheetSvg(game, s, t) {
   txt(hx + 8, 68, `${tr('Start:')} ${M.start || ''}`, 'start', 11); txt(hx + 110, 68, `${tr('End:')} ${M.end || ''}`, 'start', 11); txt(hx + 205, 68, `${tr('Duration:')} ${M.dur || ''}`, 'start', 11); txt(hx + 300, 68, `${tr('Spectators:')} ${M.crowd || ''}`, 'start', 11);
 
   // grid
-  const y0 = 84, hh = 16, gy = y0 + hh, N = Math.max(9, s.order[t].length), rh = 522 / N;
+  const y0 = 84, hh = 16, gy = y0 + hh, inOrder = new Set(s.rows[t].flat().map((p) => p.pid));
+  // with a DH the pitchers do not bat: they get a row of their own below the batting order
+  const arms = s.dh[t] ? [...new Map(s.pitcherRows[t].filter((p) => !p.pid.startsWith('COACH') && !inOrder.has(p.pid)).map((p) => [p.pid, { pid: p.pid, stints: [{ pos: '1', at: p.at }] }])).values()] : [];
+  const B = Math.max(9, s.order[t].length), N = B + (arms.length ? 1 : 0), rh = 522 / N;
   const L = [['A', 18], ['PO', 19], ['E', 18], ['DP', 19], ['IP', 24], [tr('No.'), 25], ['Name', 140], [tr('Pass no.'), 58], ['Pos.', 22], ['in', 28], ['Pos.', 22], ['in', 28], ['', 22]];
   const lxs = []; let x = X0; for (const [n, w] of L) { lxs.push(x); rect(x, y0, w, hh, n === '' ? '#fff' : '#f3f3f3'); txt(x + w / 2, y0 + 11.5, n, 'middle', 8.5); x += w; }
   const cx0 = x, ow = 18, ox = X1 - OFF.length * ow, C = Math.max(10, s.cols[t].length), cw = (ox - cx0) / C;
@@ -73,11 +76,11 @@ export function sheetSvg(game, s, t) {
   OFF.forEach((k, i) => { rect(ox + i * ow, y0, ow, hh, '#f3f3f3'); txt(ox + i * ow + ow / 2, y0 + 11.5, k, 'middle', 8); });
   const tot = {}; const counted = new Set();
   for (let r = 0; r < N; r++) {
-    const ry = gy + r * rh, players = s.rows[t][r] || [];
+    const ry = gy + r * rh, bats = r < B, players = bats ? s.rows[t][r] || [] : arms;
     const need = players.reduce((a, p) => a + Math.max(1, Math.ceil(p.stints.length / 2)), 0), lines = Math.max(3, need), lh = rh / lines;
     for (let i = 0; i < lines; i++) { for (let c = 0; c < 12; c++) rect(lxs[c], ry + i * lh, L[c][1], lh, i === 0 && c >= 5 && c < 9 ? '#ededed' : 'none', 0.5); OFF.forEach((_, c) => rect(ox + c * ow, ry + i * lh, ow, lh, 'none', 0.5)); }
-    rect(lxs[12], ry, 22, rh); txt(lxs[12] + 11, ry + rh / 2 + 6, r + 1, 'middle', 16);
-    for (let c = 0; c < C; c++) { rect(cx0 + c * cw, ry, cw, rh, 'none', 0.8); const d = Math.min(cw, rh) * 0.19, a = cx0 + c * cw + cw / 2, b = ry + rh / 2; o += `<polygon points="${a},${b + d} ${a + d},${b} ${a},${b - d} ${a - d},${b}" fill="none" stroke="#d5d5d5" stroke-width=".8"/>`; }
+    rect(lxs[12], ry, 22, rh); txt(lxs[12] + 11, ry + rh / 2 + 6, bats ? r + 1 : 'P', 'middle', 16);
+    for (let c = 0; c < C; c++) { rect(cx0 + c * cw, ry, cw, rh, bats ? 'none' : '#ededed', 0.8); if (!bats) continue; const d = Math.min(cw, rh) * 0.19, a = cx0 + c * cw + cw / 2, b = ry + rh / 2; o += `<polygon points="${a},${b + d} ${a + d},${b} ${a},${b - d} ${a - d},${b}" fill="none" stroke="#d5d5d5" stroke-width=".8"/>`; }
     let li = 0;
     for (const pl of players) {
       const p = who(pl.pid), f = s.fld[pl.pid] || {}, b = sum(s, pl.pid), ty = ry + li * lh + lh / 2 + 3.6, fs = Math.min(10, lh * 0.72);
@@ -85,7 +88,7 @@ export function sheetSvg(game, s, t) {
       [f.A, f.PO, f.E, f.DP, outs ? ip(outs) : ''].forEach((v, i) => txt(lxs[i] + L[i][1] / 2, ty, v || '', 'middle', fs));
       txt(lxs[5] + 12.5, ty, p.no ?? '', 'middle', fs, 'font-weight="700"'); txt(lxs[6] + 4, ty, p.name || '', 'start', Math.min(fs + 1, fit(p.name, 130, 11)), 'font-weight="600"'); txt(lxs[7] + 3, ty, p.pass || '', 'start', Math.min(fs, fit(p.pass, 52)));
       pl.stints.forEach((q, i) => { const yy = ty + Math.floor(i / 2) * lh, k = 8 + (i % 2) * 2; txt(lxs[k] + 11, yy, q.pos || '–', 'middle', fs); txt(lxs[k + 1] + 14, yy, q.at, 'middle', Math.min(fs, 8.5)); });
-      OFF.forEach((k, i) => { if (!counted.has(pl.pid)) tot[k] = (tot[k] || 0) + (b[k] || 0); txt(ox + i * ow + ow / 2, ty, b[k] || (k === 'PA' || k === 'AB' ? 0 : ''), 'middle', fs); });
+      if (bats) OFF.forEach((k, i) => { if (!counted.has(pl.pid)) tot[k] = (tot[k] || 0) + (b[k] || 0); txt(ox + i * ow + ow / 2, ty, b[k] || (k === 'PA' || k === 'AB' ? 0 : ''), 'middle', fs); });
       counted.add(pl.pid); li += Math.max(1, Math.ceil(pl.stints.length / 2));
     }
     line(X0, ry + rh, X1, ry + rh, 1.4);
