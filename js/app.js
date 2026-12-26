@@ -1,5 +1,6 @@
 import { reduce, suggest, tidy, hints, posOf, batter, batTeam, fldTeam, chainText, moveText, HITS } from './engine.js';
 import { parseRoster } from './roster.js';
+import { validGame, notBackedUp, makeBackup, mergeBackup, addTeam } from './backup.js';
 import { PRESETS, RULE_GROUPS, SBO, matchesSbo, LEAGUE_TEAMS, PITCH, restDays } from './rules.js';
 import { sheetSvg, esc } from './sheet.js';
 import { collect, pitchesOnDay } from './stats.js';
@@ -21,12 +22,14 @@ setLang(load('lang', 'en')); document.documentElement.lang = getLang();
 let teams = load('teams', null) || LEAGUE_TEAMS.map(([name, short]) => ({ id: uid(), name, short, roster: [] }));
 let games = load('index', []).map((id) => load('g.' + id, null)).filter(Boolean);
 const saveTeams = () => store('teams', teams);
-function saveGame(g) { if (g.practice) return; store('g.' + g.id, g); store('index', games.map((x) => x.id)); }
+function saveGame(g, changed = true) { if (g.practice) return; if (changed) g.mod = Date.now(); store('g.' + g.id, g); store('index', games.map((x) => x.id)); }
 
 /* ---------- view state ---------- */
 const V = { screen: load('seen', false) ? 'home' : 'welcome', tab: 'play', cursor: null, dlg: null, split: '', team: null, setup: null, side: 0, hit: false, tour: null, src: null, expert: load('expert', load('swings', false)), ground: { cat: 'U10', key: 'all', from: 'home' } };
 // Expert mode adds pitch types, shortcuts and batted-ball details. The practice inning is always simple.
-const X = () => V.expert && !G?.practice;
+// A phone gets its own simple game screen with everything in reach of the thumb.
+const narrow = matchMedia('(max-width:560px)'); const phone = () => narrow.matches || Math.min(screen.width, screen.height) < 560;
+const X = () => V.expert && !G?.practice && !phone();
 let tapEv = null; // last click, for the landing spot on the field
 const ICON = { back: 'M15 5l-7 7 7 7', undo: 'M8 5L4 9l4 4M4 9h10a6 6 0 010 12h-3', menu: 'M4 7h16M4 12h16M4 17h16', sheet: 'M5 3h14v18H5zM5 9h14M5 15h14M11 3v18', check: 'M5 12.5l4.5 4.5L19 7', flag: 'M6 21V4h11l-2.5 4L17 12H6', x: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', field: 'M12 21L2.5 11.5a13.4 13.4 0 0119 0zM12 21l-4.5-4.5L12 12l4.500 4.500z', team: 'M9 11a3.500 3.500 0 100-7 3.500 3.500 0 000 7zM2.500 20c0-4 3-6 6.500-6s6.500 2 6.500 6M16 4.500a3.500 3.500 0 010 6.500M18 14.500c2.300.8 3.500 2.700 3.500 5.500', chart: 'M4 20h16M7 20v-7M12 20V5M17 20v-10', play: 'M7 4.500v15l12-7.500z', runner: 'M4 12h14M13 6l6 6-6 6', swap: 'M4 8h15l-4-4M20 16H5l4 4' };
 const ic = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
@@ -114,6 +117,17 @@ function field({ def, n = 9, coach = false, act = '', name = short, sel = '', hi
   return o + '</svg>';
 }
 
+function diamond(bases) { // phone: only the bases and who is on them
+  const B = { 1: [75, 43], 2: [50, 18], 3: [25, 43] }, L = { 1: [76, 62], 2: [50, 6.5], 3: [24, 62] };
+  let o = '<svg viewBox="0 -1 100 82" font-family="inherit"><path d="M50 68L75 43 50 18 25 43z" fill="#4a8a55" stroke="#fff" stroke-width="1.500"/><path d="M46.500 65.500h7v3.500l-3.500 3.500-3.500-3.500z" fill="#fff"/>';
+  for (const b of [1, 2, 3]) {
+    const r = bases[b]; const [x, y] = B[b]; o += `<rect x="${x - 6}" y="${y - 6}" width="12" height="12" fill="${r ? '#f8d23c' : '#fff'}" transform="rotate(45 ${x} ${y})"/>`; if (!r) continue;
+    const p = pl(r.pid) || {}; const t = `${p.no ?? ''} ${shortP(p)}`.trim().slice(0, 8); const w = Math.max(20, t.length * 4.800 + 7); const lx = Math.max(w / 2, Math.min(100 - w / 2, L[b][0]));
+    o += `<g data-a="runner:${b}" style="cursor:pointer"><rect x="${x - 17}" y="${b === 2 ? -1 : y - 11}" width="34" height="34" fill="transparent"/><rect x="${lx - w / 2}" y="${L[b][1] - 6.500}" width="${w}" height="13" rx="2" fill="#f8d23c"/><text x="${lx}" y="${L[b][1] + 3.300}" text-anchor="middle" font-size="9.500" font-weight="700" fill="#17201b">${esc(t)}</text></g>`;
+  }
+  return o + '</svg>';
+}
+
 /* ---------- small building blocks ---------- */
 const back = (a = 'home') => `<button class="ghost bk" data-a="${a}">${ic('back')} ${T('Back')}</button>`;
 const foot = (l, r = '') => `<div class="row foot">${l}<span class="sp"></span>${r}</div>`;
@@ -133,6 +147,11 @@ const lineScore = (g, s, live = true) => { // innings, then runs, hits, errors
   const n = Math.max(g.rules.innings, s.inning, s.line[0].length); const sum = (q, k) => s.line[q].reduce((a, b) => a + (b[k] || 0), 0); const cur = (i) => (live && !s.ended && i + 1 === s.inning ? 'cur' : '');
   return `<table class="ls sc"><tr><th></th>${range(n).map((i) => `<th class="n ${cur(i - 1)}">${i}</th>`).join('')}<th class="t r1">R</th><th class="t">H</th><th class="t">E</th></tr>${[0, 1].map((q) => `<tr><td><span class="${live && !s.ended && s.half === q ? 'at' : ''}">${esc(g.teams[q].short || g.teams[q].name)}</span></td>${range(n).map((i) => `<td class="n ${cur(i - 1)}">${s.line[q][i - 1]?.played ? s.line[q][i - 1].r : ''}</td>`).join('')}<td class="t r1">${s.score[q]}</td><td class="t">${sum(q, 'h')}</td><td class="t">${sum(q, 'e')}</td></tr>`).join('')}</table>`;
 };
+const backupAt = () => load('backup', 0);
+function backupBox() {
+  const at = backupAt(), n = notBackedUp(games, at).length; const tab = 'standalone' in navigator && !navigator.standalone && navigator.maxTouchPoints > 1;
+  return `<div class="bkb ${n ? 'due' : ''}"><div class="sp"><b>${at ? T('Last backup: {d}', { d: new Date(at).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' }) }) : T('No backup yet')}</b><small>${n ? `${T('Not backed up yet: {n}', { n })}. ` : ''}${T('Games and teams are stored only on this device.')}</small></div><button data-a="backup">${T('Save a backup')}</button></div>${tab ? `<p class="mut small">${T('On iPad and iPhone, add this page to the Home Screen and always open it from there. In a normal Safari tab, games can be deleted after a week without use. The Home Screen app starts empty, so save a backup here first and open it there.')}</p>` : ''}`;
+}
 function home() {
   const list = [...games].sort((a, b) => (b.meta.date + (b.meta.start || '')).localeCompare(a.meta.date + (a.meta.start || ''))).map((g) => [g, reduce(g)]); const cur = list.find(([, s]) => !s.ended);
   const nav = (a, i, t, h) => `<button class="nav" data-a="${a}">${ic(i)}<span><b>${T(t)}</b><small>${T(h)}</small></span></button>`; const op = (s) => (s.opens.length ? `<span class="tag">${T('{n} open', { n: s.opens.length })}</span>` : '<span></span>');
@@ -140,8 +159,8 @@ function home() {
   const rest = list.filter((x) => x !== cur);
   return `<header class="top"><h1>Scorer</h1>${langSwitch()}</header><div class="hm"><div>${cur ? `<button class="now" data-a="open:${cur[0].id}"><div class="row"><span class="sp">${esc(cur[0].teams[0].name)} @ ${esc(cur[0].teams[1].name)}<br><span class="small" style="color:#c4d5cb">${inningName(cur[1].inning, cur[1].half)}, ${cur[1].outs} ${cur[1].outs === 1 ? 'Out' : 'Outs'}</span></span>${op(cur[1])}<b class="go2">${T('Continue')}</b></div>${lineScore(...cur)}</button>` : ''}
   ${rest.length || !cur ? `<h2>${T('Games')}</h2>` : ''}${rest.length ? `<div class="list">${rest.map(row).join('')}</div>` : cur ? '' : `<p class="mut">${T('No games yet. Start by adding your players under Teams. You don’t need names for the other team.')}</p>`}
-  <p class="mut small" style="margin-top:14px">${T('Everything stays on this device. Save the game file after each game.')}</p></div>
-  <div class="side"><button class="pri" data-a="newGame">${ic('plus')}${T('New game')}</button><div class="list">${nav('ground', 'field', 'Field setup', 'Distances for bases, lines and fences')}${nav('teams', 'team', 'Teams', 'Names and numbers')}${nav('season', 'chart', 'Season stats', 'Batting, pitching, fielding')}${nav('practice', 'play', 'Practice inning', 'Learn where to tap')}${nav('import', 'sheet', 'Open a game file', 'From another device')}</div></div></div>`;
+  ${backupBox()}</div>
+  <div class="side"><button class="pri" data-a="newGame">${ic('plus')}${T('New game')}</button><div class="list">${nav('ground', 'field', 'Field setup', 'Distances for bases, lines and fences')}${nav('teams', 'team', 'Teams', 'Names and numbers')}${nav('season', 'chart', 'Season stats', 'Batting, pitching, fielding')}${nav('practice', 'play', 'Practice inning', 'Learn where to tap')}${nav('import', 'sheet', 'Open a file', 'A game or a backup')}</div></div></div>`;
 }
 function teamsScreen() {
   const t = teams.find((x) => x.id === V.team) || teams[0]; V.team = t?.id;
@@ -249,6 +268,8 @@ const ctx = () => { dayCache ||= pitchesOnDay(games, G.meta.date, G.id); return 
 
 function bar() {
   const s = S; const n = full().opens.length; const g = V.tab === 'play';
+  if (phone()) return `<div class="bar"><button data-a="${g ? 'home' : 'tab:play'}" aria-label="${T(g ? 'Home screen' : 'Back to the game')}">${ic('back')}</button><div class="sc psc">${[0, 1].map((q) => `<span class="${!s.ended && s.half === q ? 'at' : ''}">${esc((G.teams[q].short || G.teams[q].name).slice(0, 5))}</span><b>${s.score[q]}</b>`).join('')}</div>
+  <div class="inn">${s.ended ? 'Final' : T(s.half ? 'Bottom {n}' : 'Top {n}', { n: s.inning })}<div class="outs">${[0, 1, 2].map((i) => `<span class="dot ${i < s.outs ? 'on' : ''}"></span>`).join('')} ${G.rules.timeLimit && !s.ended ? `${Math.floor(minutes())}/${G.rules.timeLimit} min` : 'Outs'}</div></div><span class="sp"></span>${n ? `<button class="openb" data-a="opens">${T('{n} open', { n })}</button>` : ''}<button data-a="undo" aria-label="${T('Undo')}">${ic('undo')}</button><button data-a="more" aria-label="${T('Menu')}">${ic('menu')}</button></div>`;
   return `<div class="bar"><button data-a="home" aria-label="${T('Home screen')}">${ic('back')}</button>${lineScore(G, s)}
   <div class="inn">${s.ended ? 'Final' : inningName(s.inning, s.half)}<div class="outs">${[0, 1, 2].map((i) => `<span class="dot ${i < s.outs ? 'on' : ''}"></span>`).join('')} Outs${G.rules.timeLimit && !s.ended ? ` · ${Math.floor(minutes())} / ${G.rules.timeLimit} min` : ''}</div></div>
   <span class="sp"></span>${n ? `<button class="openb" data-a="opens">${T('{n} open', { n })}</button>` : ''}${g && !G.practice && !s.ended ? `<button class="xp ${X() ? 'on' : ''}" data-a="expert" role="switch" aria-checked="${!!X()}"><i></i>${T('Expert')}</button>` : ''}<button data-a="undo" aria-label="${T('Undo')}">${ic('undo')}<span class="lbl">${T('Undo')}</span></button><button data-a="tab:${g ? 'sheet' : 'play'}">${ic(g ? 'sheet' : 'back')}<span class="${g ? 'lbl' : ''}">${T(g ? 'Scoresheet' : 'Back to the game')}</span></button><button data-a="more" aria-label="${T('Menu')}">${ic('menu')}<span class="lbl">${T('Menu')}</span></button></div>`;
@@ -261,16 +282,17 @@ function live() {
 const dots = (l, n, max, c) => `<div class="cd ${c}"><span>${l}</span>${range(max).map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>`;
 function playTab() {
   const s = S; const last = s.log.filter((l) => l.ev.t !== 'pitch').at(-1); const bad = s.problems.filter((p) => p.id === last?.ev.id); const run = !s.ended && !s.halfOver && !s.over; const on = [1, 2, 3].some((b) => s.bases[b]);
-  const left = `<div class="left"><div class="fieldbox">${field({ def: s.def[fldTeam(s)], n: s.rules.fielders, coach: s.coach, bases: s.bases })}</div>
+  const ph = phone(); const left = `<div class="left">${ph ? '' : `<div class="fieldbox">${field({ def: s.def[fldTeam(s)], n: s.rules.fielders, coach: s.coach, bases: s.bases })}</div>`}
   ${last ? `<button class="last" data-a="evmenu:${last.ev.id}"><span class="sp"><small>${T('Last play')}</small>${esc(describe(last.ev, last.before))}</span><b>${T('Fix')}</b></button>` : ''}
   ${run ? `<div class="keys k2"><button data-a="runners" ${on ? '' : 'disabled'}>${ic('runner')}${T('A runner moved')}</button><button data-a="pos">${ic('swap')}${T('Change players')}</button></div>` : ''}</div>`;
-  if (s.ended) return `<div class="main">${left}<div class="right"><div class="card"><h2>${T('Game over')}</h2><p style="font-size:30px;font-weight:800;margin:6px 0">${s.score[0]} : ${s.score[1]}</p><p class="mut">${esc(T(s.ended))}</p>${s.opens.length ? `<button class="hint" style="width:100%;margin-bottom:12px" data-a="opens">${T('{n} plays still need checking before you print.', { n: s.opens.length })}</button>` : ''}<div class="list"><button class="pri" data-a="print">${T('Print scoresheet / PDF')}</button><button data-a="export">${T('Save game file')}</button><button data-a="league">${T('Pitch counts for the league')}</button></div></div>${pitchTable(s, true)}</div></div>`;
+  if (s.ended) return `<div class="main">${left}<div class="right"><div class="card"><h2>${T('Game over')}</h2><p style="font-size:30px;font-weight:800;margin:6px 0">${s.score[0]} : ${s.score[1]}</p><p class="mut">${esc(T(s.ended))}</p>${s.opens.length ? `<button class="hint" style="width:100%;margin-bottom:12px" data-a="opens">${T('{n} plays still need checking before you print.', { n: s.opens.length })}</button>` : ''}${notBackedUp([G], backupAt()).length ? `<button class="hint" style="width:100%;margin-bottom:12px" data-a="backup">${T('This game is only on this device. Tap here to save a backup.')}</button>` : ''}<div class="list"><button class="pri" data-a="print">${T('Print scoresheet / PDF')}</button><button data-a="export">${T('Save game file')}</button><button data-a="league">${T('Pitch counts for the league')}</button></div></div>${pitchTable(s, true)}</div></div>`;
   if (!run) return `<div class="main">${left}<div class="right">${halfPanel(s)}</div></div>`;
   const b = s.batter, t = batTeam(s), o = s.order[t], slot = s.idx[t] % o.length; const p = s.pit[s.pitcher] || {}; const np = (p.NP || 0) + (ctx().today[s.pitcher] || 0);
   const next = nm(o[(slot + 1) % o.length]); const hs = [...hints(s, ctx()), ...bad.map((x) => ({ kind: 'bad', text: x.text }))];
   const card = `<div class="bat"><div class="row"><div class="sp"><small class="mut">${T('Now batting')}</small><div class="nm">${esc(nm(b))}</div><div class="small mut">${T('Next:')} ${esc(next)}</div></div><div>${dots('Balls', s.balls, 4, 'b')}${dots('Strikes', s.strikes, 3, 's')}</div></div>${X() ? pitchSeq() : ''}
-  <div class="small mut pl">${s.coach ? `<b class="tag">Coach Pitch</b>` : `${T('Pitching:')} ${esc(nm(s.pitcher))}, ${np} Pitches${p.approx ? ` (${T('estimated')})` : ''}`}</div></div>${hs.map((h) => `<div class="hint ${h.kind}">${esc(T(h.text))}${h.kind === 'quiet' ? `. ${T('Only tell when asked.')}` : ''}</div>`).join('')}`;
-  return `<div class="main">${left}<div class="right">${card}${X() ? expertPanel(s) : V.hit ? hitPanel(s) : pitchPanel(s)}</div></div>`;
+  <div class="small mut pl">${s.coach ? `<b class="tag">Coach Pitch</b>` : `${T('Pitching:')} ${esc(nm(s.pitcher))}, ${np} Pitches${p.approx ? ` (${T('estimated')})` : ''}`}</div></div>`; const hs2 = hs.map((h) => `<div class="hint ${h.kind}">${esc(T(h.text))}${h.kind === 'quiet' ? `. ${T('Only tell when asked.')}` : ''}</div>`).join('');
+  if (ph) return `<div class="main pg ${V.hit ? 'hit' : ''}"><div class="pst"><div class="dia">${diamond(s.bases)}</div>${card}</div>${left}<div class="right">${hs2}${V.hit ? hitPanel(s) : pitchPanel(s)}</div></div>`;
+  return `<div class="main">${left}<div class="right">${card}${hs2}${X() ? expertPanel(s) : V.hit ? hitPanel(s) : pitchPanel(s)}</div></div>`;
 }
 const opt = (k, c, a = `res:${k}`) => `<button class="${c}" data-a="${a}">${T(WORD[k])}<small>${T(MEANS[k])}</small></button>`;
 function pitchPanel(s) {
@@ -445,7 +467,7 @@ const DLG = {
   lineup(D) { return `<div class="dlg"><div class="row wrapy" style="margin-bottom:10px"><h2 class="sp" style="margin:0">${T('Change players')}</h2>${D.editId ? '' : chips('lteam', D.team, [0, 1].map((i) => [i, esc(G.teams[i].name)]))}</div>${D.warn?.length ? D.warn.map((w) => `<div class="hint quiet" style="margin-bottom:8px">${esc(w)}</div>`).join('') : ''}${lineupEditor(D.L, 9, true)}${foot(closeB('Cancel'), `<button class="pri save" data-a="saveLineup">${T('Save')}</button>`)}</div>`; },
   player(D) { return `<div class="dlg sm"><h2>${T(D.id ? 'Edit player' : 'New player')}</h2><div class="row"><label style="width:110px">${T('No.')}<input id="pno" inputmode="numeric" value="${esc(D.no || '')}"></label><label class="sp">Name<input id="pname" value="${esc(D.name || '')}"></label></div>${foot(`<button data-a="playerBack">${T('Cancel')}</button>`, `<button class="pri" data-a="savePlayer">${T('Save')}</button>`)}</div>`; },
   more(D) {
-    const s = S; const run = !s.ended; return `<div class="dlg sm"><h2>${T('Menu')}</h2><div class="tiles two">${item('tab:log', T('All plays'), T('Correct or add'))}${item('tab:stats', T('Statistics'), T('This game'))}${item('tab:rules', T('Rules'), T('Look up or change'))}${item('groundG', T('Field setup'), T('Distances'))}${item('pitcher', 'Pitcher', T('Pitch count, coach or kid'))}${item('help', T('Help'), T('What the words mean'))}${item('export', T('Save game file'), T('Backup or hand over'))}${run ? item('end', T('End the game')) : item('reopen', T('Open the game again'))}</div>
+    const s = S; const run = !s.ended; return `<div class="dlg sm"><h2>${T('Menu')}</h2><div class="tiles two">${phone() ? item('tab:sheet', T('Scoresheet'), T('View or print'), 'full') : ''}${item('tab:log', T('All plays'), T('Correct or add'))}${item('tab:stats', T('Statistics'), T('This game'))}${item('tab:rules', T('Rules'), T('Look up or change'))}${item('groundG', T('Field setup'), T('Distances'))}${item('pitcher', 'Pitcher', T('Pitch count, coach or kid'))}${item('help', T('Help'), T('What the words mean'))}${item('export', T('Save game file'), T('Backup or hand over'))}${run ? item('end', T('End the game')) : item('reopen', T('Open the game again'))}</div>
     <details style="margin-top:14px" ${D.det ? 'open' : ''}><summary data-a="det">${T('More')}</summary><div class="list" style="margin-top:8px">${run ? item('lineup:' + fldTeam(s), T('Change players')) : ''}${item('note', T('Comment for the scoresheet'))}${item('meta', T('Umpire, times, details'))}${redo.length ? item('redo', T('Redo')) : ''}${!run || s.halfOver ? '' : item('forceNext', T('End this half inning early'))}${item('league', T('Pitch counts for the league'))}${item('delGame', T('Delete this game'), '', 'danger')}</div></details>${foot('', closeB())}</div>`;
   },
   help() { const w = [['Ball', 'outside, no swing'], ['Strike', 'good pitch or missed swing'], ['Foul', 'hit, but out of play'], ...['BB', 'K', 'HP', '1B', '2B', '3B', 'HR', 'GO', 'FO', 'E', 'FC', 'SF', 'SH'].map((k) => [WORD[k], MEANS[k]])]; return `<div class="dlg sm"><h2>${T('What the words mean')}</h2><table class="gl">${w.map(([a, b]) => `<tr><td><b>${a}</b></td><td>${T(b)}</td></tr>`).join('')}<tr><td><b>1–9</b></td><td>${range(9).map((n) => `${n} ${POSN[n]}`).join(', ')}</td></tr></table>${foot(`<button data-a="practice">${T('Practice inning')}</button>`, closeB())}</div>`; },
@@ -489,10 +511,12 @@ function openLineup(t, editId) {
 }
 
 /* ---------- actions ---------- */
-const file = (name, text, type) => { const f = new File([text], name, { type }); if (navigator.canShare?.({ files: [f] })) { navigator.share({ files: [f] }).catch(() => {}); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+const file = (name, text, type) => { const f = new File([text], name, { type }); const save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return true; };
+  // some browsers offer sharing but refuse the file type: download it then. Resolves to false if the person cancelled.
+  return navigator.canShare?.({ files: [f] }) ? navigator.share({ files: [f] }).then(() => true, (e) => (e.name === 'AbortError' ? false : save())) : Promise.resolve(save()); };
 const gname = () => `${G.meta.date}_${G.teams[0].short}-${G.teams[1].short}`.replace(/[^\w-]/g, '');
 const ask = (title, text, ok, fn) => { V.dlg = { type: 'confirm', title: T(title), text, ok: T(ok), fn }; };
-function enter(g) { G = g; V.screen = 'game'; V.tab = 'play'; V.cursor = null; V.playOn = false; V.hit = false; V.dlg = null; V.src = null; undo = []; redo = []; dayCache = null; refresh(); wake(); }
+function enter(g) { G = g; V.screen = 'game'; V.tab = 'play'; V.cursor = null; V.playOn = false; V.hit = false; V.dlg = null; V.src = null; undo = []; redo = []; dayCache = null; refresh(); wake(); if (!g.practice) navigator.storage?.persist?.(); }
 function quick(k) {
   const d = suggest(S, k); const ev = tidy({ t: 'play', k, f: [], ...d }); commit(() => put(ev));
   const id = (V.cursor === null ? G.events.at(-1) : G.events[V.cursor - 1]).id; render();
@@ -515,7 +539,7 @@ const A = {
   rset(k, v) { R()[k] = +v; rulesChanged(); }, rtog(k) { R()[k] = !R()[k]; rulesChanged(); }, rstep(k, d) { R()[k] = Math.max(0, R()[k] + +d); rulesChanged(); }, coachFrom(i) { const r = R(); r.coachFrom = r.coachFrom === +i ? (+i >= r.innings ? 0 : +i + 1) : +i; rulesChanged(); }, rage(a) { R().age = a; R().pitchLimit = PITCH[a].limit; rulesChanged(); }, src(id) { V.src = V.src === id ? null : id; },
   playBall() {
     const u = V.setup; if (u.lu.some((l) => !l?.order.length)) { toast(T('Both teams need a batting order.')); return; } store('scorer', u.meta.scorer); store('us', u.us);
-    const g = { v: 1, id: uid(), meta: u.meta, rules: u.rules, teams: (u.first === 'home' ? [u.lu[1], u.lu[0]] : u.lu).map(({ sel, ...l }) => l), events: [], er: {} }; games.push(g); saveGame(g); enter(g); navigator.storage?.persist?.();
+    const g = { v: 1, id: uid(), meta: u.meta, rules: u.rules, teams: (u.first === 'home' ? [u.lu[1], u.lu[0]] : u.lu).map(({ sel, ...l }) => l), events: [], er: {} }; games.push(g); saveGame(g); enter(g);
   },
   lt: lineupTap, pt(i, q) { lineupTap(i, 'p' + q); },
   lout(i) { const L = Lof(i); const pid = L.sel; L.order = L.order.filter((x) => x !== pid); for (const p in L.def) if (L.def[p] === pid) delete L.def[p]; L.sel = null; }, lin(i) { const L = Lof(i); L.order.push(L.sel); L.sel = null; },
@@ -565,7 +589,10 @@ const A = {
   print() { const s = full(); V.dlg = null; render(); $('#print').innerHTML = [0, 1].map((t) => `<div class="pg">${sheetSvg(G, s, t)}</div>`).join(''); const old = document.title; document.title = `Scoresheet_${gname()}`; addEventListener('afterprint', () => { document.title = old; }, { once: true }); window.print(); return false; },
   league() { const s = full(); const rows = [0, 1].flatMap((t) => s.pitcherRows[t].filter((p) => !p.pid.startsWith('COACH')).map((p) => { const q = pl(p.pid); const [a, ...b] = q.name.split(' '); return [b.join(' ') || a, b.length ? a : '', dmy(q.born), G.rules.age, s.pit[p.pid].NP || 0, dmy(G.meta.date), G.meta.league].join('\t'); })); V.dlg = { type: 'text', title: T('Pitch counts for the league'), help: T('Copied. The columns match the federation’s table, so you can paste it straight in.'), rows: 6, value: rows.join('\n') }; navigator.clipboard?.writeText(rows.join('\n')).then(() => toast(T('Copied.')), () => {}); },
   delGame() { const g = G; if (g.practice) { A.home(); return; } ask('Delete this game?', T('The game is removed from this device. This cannot be undone.'), 'Delete for good', () => { games = games.filter((x) => x !== g); localStorage.removeItem(KEY + 'g.' + g.id); store('index', games.map((x) => x.id)); G = null; V.screen = 'home'; }); },
-  import() { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json'; i.onchange = async () => { try { const g = JSON.parse(await i.files[0].text()); if (!g.id || !Array.isArray(g.events) || g.teams?.length !== 2) throw 0; reduce(g); const put2 = () => { games = games.filter((x) => x.id !== g.id); games.push(g); for (const t of g.teams) if (!teams.some((x) => x.id === t.teamId)) { const same = teams.find((x) => x.name === t.name && !x.roster.length); if (same) { for (const q of games) for (const z of q.teams) if (z.teamId === same.id) z.teamId = t.teamId; same.id = t.teamId; same.roster = t.roster.filter((p) => !p.anon).map((p) => ({ ...p })); } else teams.push({ id: t.teamId, name: t.name, short: t.short, roster: t.roster.filter((p) => !p.anon).map((p) => ({ ...p })) }); } saveTeams(); games.forEach(saveGame); }; if (games.some((x) => x.id === g.id)) ask('Replace this game?', T('This game is already on this device. The file replaces it.'), 'Replace', put2); else put2(); render(); } catch { toast(T('This is not a game file.')); } }; i.click(); return false; },
+  backup() { const at = Date.now(); file(`Scorer-backup_${today()}.json`, JSON.stringify(makeBackup(teams, games, at)), 'application/json').then((ok) => { if (!ok) return; store('backup', at); render(); toast(T('Backup file created. Keep it somewhere other than this device.')); }); return false; },
+  import() { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json'; i.onchange = async () => { try { const g = JSON.parse(await i.files[0].text());
+    if (g?.scorerBackup) { g.games?.forEach((x) => reduce(x)); const r = mergeBackup(teams, games, g); saveTeams(); games.forEach((x) => saveGame(x, false)); if (r.complete) store('backup', Math.max(backupAt(), g.at || 0)); render(); toast(T('Backup opened. New games: {a}, updated games: {u}.', { a: r.added, u: r.updated })); return; }
+    if (!validGame(g)) throw 0; reduce(g); const put2 = () => { games = games.filter((x) => x.id !== g.id); games.push(g); for (const t of g.teams) addTeam(teams, games, { ...t, id: t.teamId }); saveTeams(); games.forEach((x) => saveGame(x, false)); }; if (games.some((x) => x.id === g.id)) ask('Replace this game?', T('This game is already on this device. The file replaces it.'), 'Replace', put2); else put2(); render(); } catch { toast(T('This is not a game file.')); } }; i.click(); return false; },
   csv() { const c = collect(G ? [G] : games, V.team, V.split); const k = ['G', 'PA', 'AB', 'R', 'H', '2B', '3B', 'HR', 'RBI', 'BB', 'HP', 'K', 'SH', 'SF', 'SB', 'CS', 'NP', 'AVG', 'OBP', 'SLG', 'OPS', 'wOBA', 'ISO', 'BABIP']; file('stats.csv', '\ufeff' + [['Nr', 'Name', ...k].join(';'), ...Object.keys(c.bat).map((p) => [c.names[p].no, `"${String(c.names[p].name).replace(/"/g, '""')}"`, ...k.map((x) => { const v = c.bat[p][x] ?? 0; return Number.isInteger(v) ? v : v.toFixed(3).replace('.', ','); })].join(';'))].join('\n'), 'text/csv'); return false; },
 };
 // changes in text fields
@@ -582,7 +609,7 @@ let shown = '';
 function render() {
   const app = $('#app'); const key = V.screen + V.tab + (V.setup?.step ?? ''); const keep = app.querySelector('.scroll,.right,.gside')?.scrollTop; const dk = $('#ov .dlg')?.scrollTop, dt = $('#ov .dlg')?.dataset.t; const wy = scrollY;
   if (S && V.playOn && G && !S.halfOver) S.over = null; if (S && S.halfOver) V.playOn = false; const inGame = V.screen === 'game';
-  app.className = inGame ? 'live' : V.screen === 'ground' ? 'gnd' : V.screen === 'welcome' ? 'wel' : ''; app.innerHTML = { welcome, home, teams: teamsScreen, setup: setupScreen, season: seasonScreen, ground: groundScreen, game: live }[V.screen]();
+  document.body.classList.toggle('ph', phone()); app.className = inGame ? 'live' : V.screen === 'ground' ? 'gnd' : V.screen === 'welcome' ? 'wel' : ''; app.innerHTML = { welcome, home, teams: teamsScreen, setup: setupScreen, season: seasonScreen, ground: groundScreen, game: live }[V.screen]();
   const sc = app.querySelector('.scroll,.right,.gside'); if (shown === key) { if (sc && keep) sc.scrollTop = keep; scrollTo(0, wy); } else scrollTo(0, 0); shown = key;
   $('#ov').innerHTML = V.dlg ? `<div class="ov">${DLG[V.dlg.type](V.dlg)}</div>` : ''; const d = $('#ov .dlg'); if (d) { d.dataset.t = V.dlg.type; if (dk && dt === V.dlg.type) d.scrollTop = dk; } placeTour();
 }
@@ -592,7 +619,7 @@ document.addEventListener('click', (e) => {
   if (A[f](...a) !== false) render();
 });
 document.addEventListener('change', (e) => { const el = e.target.closest('[data-c]'); if (!el) return; const [f, ...a] = el.dataset.c.split(':'); if (C[f](el.value, ...a, el) !== false) render(); });
-addEventListener('resize', placeTour);
+addEventListener('resize', placeTour); narrow.addEventListener('change', () => render());
 setInterval(() => { if (G && V.screen === 'game' && V.tab === 'play' && !V.dlg && !V.tour && G.rules.timeLimit) render(); }, 30000);
 if ('serviceWorker' in navigator && location.protocol !== 'file:') { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !G && ['home', 'welcome'].includes(V.screen)) location.reload(); }); }
 render();
