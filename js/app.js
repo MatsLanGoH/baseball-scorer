@@ -407,7 +407,7 @@ function playDlg(D) {
   if (!run) {
     const nat = HITS[D.k] || 1; const btn = (to, l, c = '') => `<button class="${D.bat === to ? 'on' : ''} ${c}" data-a="bat:${to}">${l}</button>`; const code = D.f.length ? (HITS[D.k] || D.k === 'FC' ? D.f.join('-') : chainText(D.k, D.f)) : '';
     bat = `<div class="mv ${D.target === 'bat' ? 'on' : ''}"><div class="row"><b class="sp">${esc(nm(batter(s)))} <span class="mut">${T('batter')}</span></b>${code || D.target !== 'bat' ? `<button class="chain" data-a="target:bat">${esc(code || T('who?'))}</button>` : ''}</div><div class="seg">${D.k === '?' ? btn(null, T("don't know")) : ''}${[1, 2, 3, 4].filter((b) => b >= nat).map((b) => btn(b, BASE[b])).join('')}${HITS[D.k] ? '' : btn(0, 'Out', 'o')}</div>
-    ${D.k === 'K' && D.bat > 0 ? pick('batHow', D.batHow || 'WP', { WP: 'Wild Pitch', PB: 'Passed Ball', E2: 'Error Catcher' }) : ''}${D.k === 'SH' && D.bat > 0 ? pick('batHow', D.batHow || 'FC', { FC: "Fielder's Choice", E: 'Error' }) : ''}${D.bat > nat && D.bat !== null && D.k !== 'HR' && D.k !== '?' ? `<div class="small mut" style="margin-top:8px">${T('Why farther than {b}?', { b: nat + 'B' })}</div>${pick('xHow', D.xHow, { FC: 'Throw went to another runner', e: 'Error' })}${D.xHow === 'e' ? `<button class="chain" data-a="target:x">${D.xf.length ? 'e' + D.xf.at(-1) : T('who?')}</button>` : ''}` : ''}
+    ${D.k === 'K' && D.bat > 0 ? pick('batHow', D.batHow || 'WP', { WP: 'Wild Pitch', PB: 'Passed Ball', E2: 'Error Catcher' }) : ''}${D.k === 'SH' && D.bat > 0 ? pick('batHow', D.batHow || 'FC', { FC: "Fielder's Choice", E: 'Error' }) : ''}${D.k === 'SF' && D.bat > 0 ? `<div class="small mut" style="margin-top:8px">${T('Fly ball dropped: counts as an error of the fielder.')}</div>` : ''}${D.bat > nat && D.bat !== null && D.k !== 'HR' && D.k !== '?' ? `<div class="small mut" style="margin-top:8px">${T('Why farther than {b}?', { b: nat + 'B' })}</div>${pick('xHow', D.xHow, { FC: 'Throw went to another runner', e: 'Error' })}${D.xHow === 'e' ? `<button class="chain" data-a="target:x">${D.xf.length ? 'e' + D.xf.at(-1) : T('who?')}</button>` : ''}` : ''}
     ${D.k === 'HR' && s.rules.inningMercy ? toggleF(T('Over the fence'), T('All runs count, even above the limit'), D.fence) : ''}</div>`;
   }
   const noSteal = run && ((!s.rules.steal && D.how === 'SB') || (!s.rules.wpAdvance && ['WP', 'PB'].includes(D.how)));
@@ -427,16 +427,18 @@ function savePlay() {
   const D = V.dlg; const moves = Object.values(D.moves).filter((m) => m.to !== m.from).map((m) => ({ ...m, f: [...m.f] }));
   if (D.mode === 'run' && !moves.length) { toast(T('No runner has moved yet.')); return; }
   // one error or wild pitch counts once, further runners get it in brackets
-  const seen = new Set(D.k === 'E' && D.mode === 'play' ? ['E'] : []);
-  for (const m of [...moves].sort((a, b) => b.from - a.from)) {
+  // (the same fielder on the same play is the same error, whatever the runners did with it)
+  const extra = D.mode === 'play' && D.bat > (HITS[D.k] || 1) && D.k !== '?'; const seen = new Set(); const errs = [];
+  if (D.mode === 'play' && (D.k === 'E' || (D.k === 'SF' && D.bat > 0) || (D.k === 'SH' && D.bat > 0 && D.batHow === 'E'))) errs.push(D.f.at(-1));
+  for (const m of [...moves].sort((a, b) => (b.how === 'E') - (a.how === 'E') || b.from - a.from)) {
     delete m.par; if (m.to === 0 || !['E', 'e', 'WP', 'PB', 'BK'].includes(m.how)) continue;
     if (m.how === 'E' && D.k === 'E' && D.mode === 'play' && !m.f.length) m.f = [...D.f];
-    if (seen.has(m.how)) m.par = true; seen.add(m.how);
+    if ('Ee'.includes(m.how)) { const f = m.f.at(-1); if (errs.length && (!f || errs.includes(f) || errs.includes(undefined))) m.par = true; else errs.push(f); } else { if (seen.has(m.how)) m.par = true; seen.add(m.how); }
   }
   let ev = D.mode === 'run' ? { t: 'run', moves } : { t: 'play', k: D.k, f: D.f, bat: D.bat, moves };
   if (D.mode === 'play') {
     if (['K', 'SH'].includes(D.k) && D.bat > 0) ev.batHow = D.batHow || (D.k === 'K' ? 'WP' : 'FC');
-    if (HITS[D.k] || D.k === 'E') { if (D.bat > (HITS[D.k] || 1)) { ev.xHow = D.xHow; ev.xf = D.xf; } } if (D.fence) ev.fence = true;
+    if (extra) { ev.xHow = D.xHow; ev.xf = D.xf; } if (D.fence) ev.fence = true;
     if (typeof D.rbi === 'number') ev.rbi = D.rbi; if (BIP.has(D.k)) { if (D.bb) ev.bb = D.bb; if (D.q) ev.q = D.q; if (D.spot) ev.spot = D.spot; } ev = tidy(ev);
   }
   if (D.open) ev.open = { text: D.open.text || 'Not sure' };

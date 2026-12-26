@@ -18,7 +18,7 @@ function start(game) {
     balls: 0, strikes: 0, pn: 0, order: [[], []], def: [{}, {}], idx: [0, 0], score: [0, 0],
     line: [[newLine()], [newLine()]], pas: [], rows: [[], []], col: [1, 1], cols: [[], []],
     pitcherRows: [[], []], bat: {}, pit: {}, fld: {}, cat: {}, teamDP: [0, 0],
-    walks: 0, hbp: 0, runsHalf: 0, stranded: 0, paInHalf: 0, errOuts: 0, coachForce: null,
+    walks: 0, hbp: 0, runsHalf: 0, stranded: 0, paInHalf: 0, errOuts: 0, errFrom: {}, coachForce: null,
     halfOver: null, over: null, problems: [], opens: [], log: [], pending: [], started: false,
     lastPA: [null, null], pitchChange: null,
   };
@@ -159,9 +159,10 @@ function score(s, ev, runner, text) {
 
 // Earned runs, reconstructed without errors and passed balls. "v" is the base the
 // runner would hold in a clean inning; it can still catch up on later hits.
-function settleEarned(s) {
-  if (s.outs + s.errOuts >= 3) return;
-  for (const r of s.pending) if (r.v >= 4 && !r.never) r.pa.earned = true;
+// A relief pitcher gets no benefit from errors made before he came in (9.16 i).
+const cleanOver = (s, r, outs) => outs + s.errOuts - (s.errFrom[r.resp] || 0) >= 3;
+function settleEarned(s, outs) {
+  for (const r of s.pending) if (r.v >= 4 && !r.never && !cleanOver(s, r, outs)) r.pa.earned = true;
 }
 
 function move(s, ev, m, slot) {
@@ -182,7 +183,7 @@ function move(s, ev, m, slot) {
   if (m.how === 'SB') { inc(stat(s.bat, r.pid, r.m), 'SB', n); inc(stat(s.cat, s.def[fldTeam(s)]['2']), 'SB', n); }
   if ((m.how === 'E' || m.how === 'e') && !m.par) {
     s.line[fldTeam(s)][s.inning - 1].e++;
-    if (m.how === 'E') { s.errOuts++; creditError(s, m.f); } else creditError(s, (m.f || []).slice(-1));
+    if (m.how === 'E') { s.errOuts++; r.never = true; creditError(s, m.f); } else creditError(s, (m.f || []).slice(-1));
   }
   if (!m.par && m.how === 'WP') inc(pitStat(s), 'WP');
   if (!m.par && m.how === 'BK') inc(pitStat(s), 'BK');
@@ -262,7 +263,7 @@ function play(s, ev) {
     const x = move(s, ev, mv, slot);
     if (!x) continue;
     if (mv.to === 0 && k === 'FC') dpOut = x.r;
-    if (x.scored && (!mv.how || mv.how === 'X')) runs++;
+    if (x.scored && (!mv.how || mv.how === 'X') && (mv.from === 3 || !(k === 'E' || (k === 'SH' && ev.batHow === 'E')))) runs++; // on an error only the runner from third can be batted in
   }
   if (runnerOutFirst) batterOut();
 
@@ -272,10 +273,11 @@ function play(s, ev) {
     const base = HITS[k] || 1;
     pa.reached = Math.min(ev.bat, 4);
     let label = k === 'K' ? `K ${ev.batHow || ''}`.trim() : chainText(k, ev.f);
+    if (k === 'SF') label = `SF E${(ev.f || []).at(-1) ?? '?'}`;
     if (k === 'SH') label = `SH ${ev.batHow === 'E' ? 'E' + ((ev.f || []).at(-1) ?? '?') : 'FC'}`;
     (pa.marks[HITS[k] && k !== 'HR' ? base : k === 'HR' ? 4 : 1] ||= []).push(label);
     if (k === '?') { r.never = true; }
-    if (k === 'E' || (k === 'SH' && ev.batHow === 'E')) {
+    if (k === 'E' || k === 'SF' || (k === 'SH' && ev.batHow === 'E')) { // SF with the batter safe: the fly was dropped
       r.never = true; s.errOuts++; s.line[fldTeam(s)][s.inning - 1].e++; creditError(s, ev.f);
     } else if (k === 'CI') { r.never = true; s.line[fldTeam(s)][s.inning - 1].e++; fielder(s, 2, 'E'); } else if (k === 'K') {
       if (ev.batHow === 'PB') { r.never = true; s.errOuts++; inc(stat(s.cat, s.def[fldTeam(s)]['2']), 'PB'); }
@@ -286,7 +288,8 @@ function play(s, ev) {
     const natural = k === 'HR' ? 4 : base;
     if (ev.bat > natural) {
       const how = ev.xHow || 'FC';
-      if (how === 'e') { s.line[fldTeam(s)][s.inning - 1].e++; creditError(s, (ev.xf || []).slice(-1)); } else r.v += ev.bat - natural;
+      const xf = (ev.xf || []).at(-1); const same = [...(k === 'E' || k === 'SF' || (k === 'SH' && ev.batHow === 'E') ? [(ev.f || []).at(-1)] : []), ...moves.filter((x) => x.to && (x.how === 'E' || x.how === 'e') && !x.par).map((x) => (x.f || []).at(-1))].some((f) => !f || !xf || f === xf); // one fielder, one play: still the same error
+      if (how === 'e') { if (!same) { s.line[fldTeam(s)][s.inning - 1].e++; creditError(s, (ev.xf || []).slice(-1)); } } else r.v += ev.bat - natural;
       const txt = how === 'e' ? `e${(ev.xf || []).at(-1) ?? '?'}` : 'FC';
       if (ev.bat < 4) (pa.marks[ev.bat] ||= []).push(txt); else pa.xText = txt;
     }
@@ -312,8 +315,10 @@ function play(s, ev) {
   if (typeof ev.rbi === 'number') rbi = ev.rbi;
   pa.rbi = rbi; inc(b, 'RBI', rbi);
   // hits push back-filled runners along in the clean version of the inning
-  if (HITS[k] && s.outs + s.errOuts < 3) for (const r of s.pending) if (r.v < 4 && r.pa !== pa) r.v += HITS[k];
-  settleEarned(s);
+  // a runner thrown out after a hit or walk does not undo the runs that scored before him; an out of the batter or a force does
+  const outsFor = ev.bat > 0 && k !== 'FC' ? outsBefore : s.outs;
+  if (HITS[k]) for (const r of s.pending) if (r.v < 4 && r.pa !== pa && !cleanOver(s, r, outsFor)) r.v += HITS[k];
+  settleEarned(s, outsFor);
 
   s.idx[t]++; s.paInHalf++; resetCount(s);
 }
@@ -360,7 +365,7 @@ function nextHalf(s, ev) {
   if (!s.line[other(t)][s.inning - 1]) s.line[other(t)][s.inning - 1] = newLine();
   if (s.inning > 1) { s.col[t]++; s.cols[t].push({ inning: s.inning, first: true }); }
   s.outs = 0; s.bases = [null, null, null, null]; resetCount(s);
-  s.walks = 0; s.hbp = 0; s.runsHalf = 0; s.stranded = 0; s.paInHalf = 0; s.errOuts = 0; s.pending = []; s.coachForce = null; s.halfOver = null; s.over = null;
+  s.walks = 0; s.hbp = 0; s.runsHalf = 0; s.stranded = 0; s.paInHalf = 0; s.errOuts = 0; s.errFrom = {}; s.pending = []; s.coachForce = null; s.halfOver = null; s.over = null;
   if (s.rules.tiebreak && (s.inning > s.rules.innings || ev.tie) && s.order[t].length > 1) {
     const n = s.order[t].length; const keep = s.idx[t];
     for (const [back, b] of [[2, 2], [1, 1]]) {
@@ -431,6 +436,7 @@ function adjust(s, ev) {
 function apply(s, ev) {
   if (ev.open && !ev.open.done) s.opens.push({ id: ev.id, text: ev.open.text });
   const needsPlay = ev.t === 'pitch' || ev.t === 'play' || ev.t === 'run';
+  if (needsPlay) s.errFrom[pitId(s)] ??= s.errOuts;
   if (needsPlay && s.halfOver) problem(s, ev, 'Entry after the half inning was over.');
   switch (ev.t) {
     case 'pitch': pitch(s, ev); break;
@@ -438,8 +444,9 @@ function apply(s, ev) {
     case 'play': s.started = true; play(s, ev); checkEnds(s, ev); break;
     case 'run': {
       const t = batTeam(s); const slot = (s.idx[t] % Math.max(1, s.order[t].length)) + 1;
+      const outs = s.outs;
       for (const m of [...ev.moves].sort((a, b) => b.from - a.from)) move(s, ev, m, slot);
-      settleEarned(s);
+      settleEarned(s, outs);
       if (s.outs >= 3 && !s.halfOver) resetCount(s);
       checkEnds(s, ev); break;
     }

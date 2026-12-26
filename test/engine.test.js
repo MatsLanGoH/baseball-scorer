@@ -150,3 +150,33 @@ test('filling in batters missed before a correction does not change its outs, ru
   const e = g.events.filter((x) => x.k === '?'); Object.assign(e[0], { k: 'K', bat: 0 }); s = reduce(g); assert.deepEqual(now(s), want); assert.equal(s.problems.length, 0);
   Object.assign(e[1], { k: '3B', bat: 3, moves: [{ from: 1, to: 4, how: 'X' }] }); s = reduce(g); assert.deepEqual(now(s), want); assert.equal(s.problems.length, 0); play(g, 'K'); assert.equal(reduce(g).halfOver, '3 outs');
 });
+// Found by replaying the 2026 Bundesliga season against the official box scores
+test('run before a runner is thrown out for the third out stays earned', () => {
+  const g = game(); play(g, 'K'); play(g, 'K'); play(g, '2B'); play(g, 'BB'); const s = play(g, '1B', { moves: [{ from: 2, to: 4 }, { from: 1, to: 0, at: 3, f: [7, 5] }] });
+  assert.equal(s.outs, 3); assert.deepEqual(s.score, [1, 0]); assert.equal(s.pit.h1.ER, 1);
+});
+test('run on a groundout that would have been the third out is unearned', () => {
+  const g = game(); play(g, 'K'); play(g, '3B'); play(g, 'E', { f: [6], moves: [] }); const s = play(g, 'GO', { f: [4, 3], moves: [{ from: 3, to: 4 }, { from: 1, to: 2 }] });
+  assert.deepEqual(s.score, [1, 0]); assert.equal(s.pit.h1.ER || 0, 0);
+});
+test('a new pitcher gets no benefit from errors made before', () => {
+  const g = game(); play(g, 'K'); play(g, 'K'); play(g, 'E', { f: [6] }); const s0 = reduce(g); add(g, { t: 'lineup', team: 1, order: s0.order[1], def: { ...s0.def[1], 1: 'h10' } });
+  const s = play(g, 'HR'); assert.equal(s.pit.h10.ER, 1); assert.equal(s.pit.h1.ER || 0, 0);
+});
+test('error: RBI only for the runner from third, runner saved by an error is unearned', () => {
+  const g = game(); play(g, '2B'); let s = play(g, 'E', { f: [6], moves: [{ from: 2, to: 4 }] }); assert.equal(s.pas[1].rbi, 0);
+  const h = game(); play(h, '3B'); s = play(h, 'E', { f: [6], moves: [{ from: 3, to: 4 }] }); assert.equal(s.pas[1].rbi, 1);
+  const f = game(); play(f, 'BB'); play(f, 'FC', { f: [], moves: [{ from: 1, to: 2, how: 'E', f: [6] }] }); s = play(f, 'HR'); assert.equal(s.pas[0].earned, false);
+});
+test('dropped sacrifice fly: no at-bat, RBI and error', () => {
+  const g = game(); play(g, '3B'); const s = play(g, 'SF', { f: [8], bat: 1 });
+  assert.equal(s.bases[1].pid, 'a2'); assert.equal(s.outs, 0); assert.equal(s.bat['a2|P'].AB || 0, 0); assert.equal(s.bat['a2|P'].SF, 1); assert.equal(s.pas[1].rbi, 1); assert.equal(s.line[1][0].e, 1); assert.equal(s.pas[1].marks[1][0], 'SF E8');
+});
+test('batter goes on to 2nd on the same error: one error, two fielders: two errors', () => {
+  const g = game(); let s = play(g, 'E', { f: [5], bat: 2, xHow: 'e', xf: [5] }); assert.equal(s.line[1][0].e, 1);
+  s = play(g, 'E', { f: [5], bat: 2, moves: [{ from: 2, to: 4 }], xHow: 'e', xf: [9] }); assert.equal(s.line[1][0].e, 3);
+});
+test('single, ball gets past the outfielder, everybody moves up: one error', () => {
+  const g = game(); play(g, '1B'); const s = play(g, '1B', { f: [7], bat: 2, xHow: 'e', xf: [7], moves: [{ from: 1, to: 3, how: 'e', f: [7] }] });
+  assert.equal(s.line[1][0].e, 1); assert.equal(s.fld.h7.E, 1); assert.equal(s.bases[2].pid, 'a2');
+});
